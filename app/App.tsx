@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -6,26 +6,39 @@ import { T } from './src/components/T';
 import { DEFAULT_EMERGENCY } from './src/data/helplines';
 import { LangProvider, useLang } from './src/i18n';
 import { dial } from './src/location';
+import { Alert } from './src/guard/guard';
+import { GuardService, Status } from './src/guard/service';
 import { Contacts } from './src/screens/Contacts';
+import { Countdown } from './src/screens/Countdown';
+import { Guard } from './src/screens/Guard';
 import { Helplines } from './src/screens/Helplines';
 import { Home } from './src/screens/Home';
 import { Result } from './src/screens/Result';
 import { Settings } from './src/screens/Settings';
-import { Contact, loadContacts, saveContacts } from './src/storage';
+import { Contact, DEFAULT_GUARD, GuardSettings, loadContacts, loadGuard, saveContacts, saveGuard } from './src/storage';
 import { colors, radius } from './src/theme';
 
-type Tab = 'home' | 'lines' | 'people' | 'settings';
+type Tab = 'home' | 'guard' | 'lines' | 'people' | 'settings';
 
 function Shell() {
   const { t } = useLang();
   const [tab, setTab] = useState<Tab>('home');
   const [query, setQuery] = useState<string | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  useEffect(() => { loadContacts().then(setContacts); }, []);
+  useEffect(() => { loadContacts().then(setContacts); loadGuard().then(setGs); }, []);
   const updateContacts = (c: Contact[]) => { setContacts(c); saveContacts(c); };
 
+  // protection mode
+  const [gs, setGs] = useState<GuardSettings>(DEFAULT_GUARD);
+  const [status, setStatus] = useState<Status>({ running: false, motion: 'off', voice: 'off', place: false });
+  const [alert, setAlert] = useState<{ a: Alert; test: boolean } | null>(null);
+  const svc = useRef<GuardService | null>(null);
+  if (!svc.current) svc.current = new GuardService((a) => setAlert((cur) => cur ?? { a, test: false }), setStatus);
+  const updateGuard = (s: GuardSettings) => { setGs(s); saveGuard(s); svc.current?.setSensitivity(s.sensitivity); };
+  useEffect(() => () => svc.current?.stop(), []);
+
   const tabs: { id: Tab; label: string }[] = [
-    { id: 'home', label: t('tabHome') }, { id: 'lines', label: t('tabLines') },
+    { id: 'home', label: t('tabHome') }, { id: 'guard', label: t('tabGuard') }, { id: 'lines', label: t('tabLines') },
     { id: 'people', label: t('tabPeople') }, { id: 'settings', label: t('tabSettings') },
   ];
 
@@ -46,6 +59,11 @@ function Shell() {
         {tab === 'home' && (query === null
           ? <Home onCheck={setQuery} />
           : <Result text={query} contacts={contacts} onBack={() => setQuery(null)} />)}
+        {tab === 'guard' && (
+          <Guard settings={gs} onSettings={updateGuard} status={status} contacts={contacts}
+            onStart={() => void svc.current?.start(gs)} onStop={() => svc.current?.stop()}
+            onTest={() => setAlert({ a: { reason: 'impact', situation: 'medical', evidence: ['test'], t: Date.now() }, test: true })} />
+        )}
         {tab === 'lines' && <Helplines />}
         {tab === 'people' && <Contacts contacts={contacts} onChange={updateContacts} />}
         {tab === 'settings' && <Settings />}
@@ -59,6 +77,10 @@ function Shell() {
           </Pressable>
         ))}
       </View>
+      {alert ? (
+        <Countdown alert={alert.a} contacts={contacts} settings={gs} test={alert.test}
+          onDone={(how) => { if (!alert.test) svc.current?.resolved(how); setAlert(null); }} />
+      ) : null}
     </SafeAreaView>
   );
 }

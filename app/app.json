@@ -10,7 +10,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.maadi111.intentsos",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "IntentSOS uses your location only when you tap Share my location."
+        "NSLocationWhenInUseUsageDescription": "IntentSOS uses your location to add it to an alert, and in protection mode to tell a crash from a pothole.",
+        "NSMotionUsageDescription": "Protection mode reads the motion sensor to detect a crash or fall."
       }
     },
     "android": {
@@ -24,7 +25,11 @@
       "package": "com.maadi111.intentsos",
       "permissions": [
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "RECORD_AUDIO",
+        "SEND_SMS",
+        "VIBRATE",
+        "WAKE_LOCK"
       ]
     },
     "web": {
@@ -36,7 +41,14 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "IntentSOS uses your location only when you tap Share my location."
+          "locationWhenInUsePermission": "IntentSOS uses your location to add it to an alert, and in protection mode to tell a crash from a pothole."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Protection mode listens for calls for help, on the phone, while it is switched on.",
+          "speechRecognitionPermission": "Protection mode uses speech recognition to hear calls for help."
         }
       ]
     ]

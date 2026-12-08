@@ -1,0 +1,119 @@
+// Runs the sensors and the speech recognizer and feeds them to the Guard. Foreground service: the screen is kept on.
+import { Accelerometer } from 'expo-sensors';
+import * as Location from 'expo-location';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { Guard, Alert } from './guard';
+import type { GuardSettings } from '../storage';
+
+export type VoiceState = 'off' | 'on' | 'unavailable' | 'denied' | 'needs-online';
+export type Status = { running: boolean; motion: 'off' | 'on' | 'unavailable'; voice: VoiceState; place: boolean; note?: string };
+
+// The speech module is a native module: it is absent in Expo Go. Load it lazily so the rest still works.
+type SR = {
+  ExpoSpeechRecognitionModule: {
+    start: (o: Record<string, unknown>) => void; stop: () => void; abort: () => void;
+    requestPermissionsAsync: () => Promise<{ granted: boolean }>;
+    supportsOnDeviceRecognition: () => boolean; isRecognitionAvailable: () => boolean;
+    addListener: (e: string, cb: (ev: any) => void) => { remove: () => void };
+  };
+};
+function loadSR(): SR | null {
+  try { // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const m = require('expo-speech-recognition') as SR; return m?.ExpoSpeechRecognitionModule ? m : null; } catch { return null; }
+}
+
+const LANGS = ['en-US', 'ur-PK']; // the recognizer hears one language at a time, so alternate between them
+
+export class GuardService {
+  private guard: Guard | null = null;
+  private subs: { remove: () => void }[] = [];
+  private loc: { remove: () => void } | null = null;
+  private active = false;
+  private langIdx = 0;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private status: Status = { running: false, motion: 'off', voice: 'off', place: false };
+
+  constructor(private onAlert: (a: Alert) => void, private onStatus: (s: Status) => void) {}
+
+  private set(p: Partial<Status>) { this.status = { ...this.status, ...p }; this.onStatus(this.status); }
+  get current() { return this.status; }
+  /** Call after an alert is dismissed or sent. */
+  resolved(how: 'ok' | 'sent') { this.guard?.resolved(Date.now(), how); }
+  setSensitivity(s: GuardSettings['sensitivity']) { this.guard?.setSensitivity(s); }
+
+  async start(s: GuardSettings) {
+    if (this.active) return;
+    this.active = true;
+    this.guard = new Guard(this.onAlert, s.sensitivity);
+    this.set({ running: true });
+    activateKeepAwakeAsync('intentsos-guard').catch(() => {});
+
+    // motion
+    try {
+      if (await Accelerometer.isAvailableAsync()) {
+        Accelerometer.setUpdateInterval(20);
+        this.subs.push(Accelerometer.addListener(({ x, y, z }) => this.guard?.feedAccel({ t: Date.now(), x, y, z })));
+        this.set({ motion: 'on' });
+      } else this.set({ motion: 'unavailable' });
+    } catch { this.set({ motion: 'unavailable' }); }
+
+    // speed, so a sudden stop from vehicle speed can be recognised (best effort)
+    try {
+      const p = await Location.requestForegroundPermissionsAsync();
+      if (p.status === 'granted') {
+        this.loc = await Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, timeInterval: 2000, distanceInterval: 0 },
+          (l) => this.guard?.feedSpeed(l.timestamp || Date.now(), l.coords.speed ?? 0));
+        this.set({ place: true });
+      }
+    } catch { /* optional */ }
+
+    if (s.voice) await this.startVoice(s);
+  }
+
+  private async startVoice(s: GuardSettings) {
+    const sr = loadSR();
+    if (!sr) { this.set({ voice: 'unavailable', note: 'Voice listening needs a development build (it does not run in Expo Go).' }); return; }
+    const M = sr.ExpoSpeechRecognitionModule;
+    try {
+      if (!M.isRecognitionAvailable()) { this.set({ voice: 'unavailable' }); return; }
+      const onDevice = M.supportsOnDeviceRecognition();
+      if (!onDevice && !s.onlineSpeech) { this.set({ voice: 'needs-online', note: 'No offline speech model on this phone. Allow online recognition, or install one in the phone settings.' }); return; }
+      const perm = await M.requestPermissionsAsync();
+      if (!perm.granted) { this.set({ voice: 'denied' }); return; }
+      this.subs.push(M.addListener('result', (e) => {
+        const text: string | undefined = e?.results?.[0]?.transcript;
+        if (text) this.guard?.feedSpeech(text, Date.now());
+      }));
+      this.subs.push(M.addListener('end', () => this.scheduleRestart(s, onDevice, 250)));
+      this.subs.push(M.addListener('error', () => this.scheduleRestart(s, onDevice, 1500)));
+      this.set({ voice: 'on', note: undefined });
+      this.listen(s, onDevice);
+    } catch { this.set({ voice: 'unavailable' }); }
+  }
+
+  private listen(s: GuardSettings, onDevice: boolean) {
+    const sr = loadSR(); if (!sr || !this.active) return;
+    try {
+      sr.ExpoSpeechRecognitionModule.start({
+        lang: LANGS[this.langIdx % LANGS.length], interimResults: true, continuous: true,
+        requiresOnDeviceRecognition: onDevice, addsPunctuation: false,
+      });
+    } catch { this.scheduleRestart(s, onDevice, 2000); }
+  }
+  private scheduleRestart(s: GuardSettings, onDevice: boolean, ms: number) {
+    if (!this.active || this.restartTimer) return;
+    this.langIdx++;
+    this.restartTimer = setTimeout(() => { this.restartTimer = null; this.listen(s, onDevice); }, ms);
+  }
+
+  stop() {
+    this.active = false;
+    if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
+    this.subs.forEach((x) => x.remove()); this.subs = [];
+    this.loc?.remove(); this.loc = null;
+    try { loadSR()?.ExpoSpeechRecognitionModule.abort(); } catch { /* not running */ }
+    deactivateKeepAwake('intentsos-guard');
+    this.guard = null;
+    this.set({ running: false, motion: 'off', voice: 'off', place: false, note: undefined });
+  }
+}
