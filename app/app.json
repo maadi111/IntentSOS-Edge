@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "IntentSOS Edge",
+    "slug": "intentsos-edge",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.maadi111.intentsos",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "IntentSOS uses your location only when you tap Share my location."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#F4F2EE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.maadi111.intentsos",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "scheme": "intentsos",
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "IntentSOS uses your location only when you tap Share my location."
+        }
+      ]
+    ]
+  }
+}
