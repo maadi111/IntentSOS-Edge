@@ -2,11 +2,14 @@
 import { Accelerometer } from 'expo-sensors';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { Background } from '../../modules/guard-service';
 import { Guard, Alert } from './guard';
 import type { GuardSettings } from '../storage';
 
 export type VoiceState = 'off' | 'on' | 'unavailable' | 'denied' | 'needs-online';
-export type Status = { running: boolean; motion: 'off' | 'on' | 'unavailable'; voice: VoiceState; place: boolean; note?: string };
+export type Status = { running: boolean; motion: 'off' | 'on' | 'unavailable'; voice: VoiceState; place: boolean; background?: boolean; note?: string };
+export type Texts = { serviceTitle: string; serviceText: string; alertTitle: string; alertText: string };
 
 // The speech module is a native module: it is absent in Expo Go. Load it lazily so the rest still works.
 type SR = {
@@ -33,20 +36,29 @@ export class GuardService {
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private status: Status = { running: false, motion: 'off', voice: 'off', place: false };
 
-  constructor(private onAlert: (a: Alert) => void, private onStatus: (s: Status) => void) {}
+  private texts: Texts | null = null;
+  constructor(private onAlertCb: (a: Alert) => void, private onStatus: (s: Status) => void) {}
+  private onAlert = (a: Alert) => {
+    // App not in front: wake the screen / open the app so the countdown can be seen and cancelled.
+    if (this.status.background && AppState.currentState !== 'active' && this.texts) Background.alertNow(this.texts.alertTitle, this.texts.alertText);
+    this.onAlertCb(a);
+  };
+  /** Tell the user something needs them, when the app is not in front (e.g. a message that could not be sent by itself). */
+  nudge(title: string, text: string) { if (this.status.background && AppState.currentState !== 'active') Background.alertNow(title, text); }
 
   private set(p: Partial<Status>) { this.status = { ...this.status, ...p }; this.onStatus(this.status); }
   get current() { return this.status; }
   /** Call after an alert is dismissed or sent. */
-  resolved(how: 'ok' | 'sent') { this.guard?.resolved(Date.now(), how); }
+  resolved(how: 'ok' | 'sent') { this.guard?.resolved(Date.now(), how); Background.clearAlert(); }
   setSensitivity(s: GuardSettings['sensitivity']) { this.guard?.setSensitivity(s); }
 
-  async start(s: GuardSettings) {
+  async start(s: GuardSettings, texts?: Texts) {
     if (this.active) return;
     this.active = true;
+    this.texts = texts ?? null;
     this.guard = new Guard(this.onAlert, s.sensitivity);
     this.set({ running: true });
-    activateKeepAwakeAsync('intentsos-guard').catch(() => {});
+    await this.startBackground(s);
 
     // motion
     try {
@@ -68,6 +80,25 @@ export class GuardService {
     } catch { /* optional */ }
 
     if (s.voice) await this.startVoice(s);
+  }
+
+  /**
+   * Android: a foreground service keeps the process alive with the screen off. It has to be started while the app is
+   * in front, and Android 14 checks that the microphone / location permissions are already granted, so ask first.
+   * Anywhere else (or without the native module) fall back to keeping the screen on.
+   */
+  private async startBackground(s: GuardSettings) {
+    let ok = false;
+    if (Background.available && this.texts) {
+      try {
+        if (Platform.OS === 'android' && Number(Platform.Version) >= 33) await PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never);
+        await Location.requestForegroundPermissionsAsync();
+        if (s.voice) await loadSR()?.ExpoSpeechRecognitionModule.requestPermissionsAsync();
+        ok = Background.start(this.texts.serviceTitle, this.texts.serviceText);
+      } catch { ok = false; }
+    }
+    if (ok) this.set({ background: true });
+    else { this.set({ background: false }); activateKeepAwakeAsync('intentsos-guard').catch(() => {}); }
   }
 
   private async startVoice(s: GuardSettings) {
@@ -113,7 +144,8 @@ export class GuardService {
     this.loc?.remove(); this.loc = null;
     try { loadSR()?.ExpoSpeechRecognitionModule.abort(); } catch { /* not running */ }
     deactivateKeepAwake('intentsos-guard');
+    Background.stop();
     this.guard = null;
-    this.set({ running: false, motion: 'off', voice: 'off', place: false, note: undefined });
+    this.set({ running: false, motion: 'off', voice: 'off', place: false, background: false, note: undefined });
   }
 }

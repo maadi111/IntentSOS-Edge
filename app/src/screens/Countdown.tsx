@@ -14,8 +14,8 @@ import { colors } from '../theme';
 type Phase = 'counting' | 'sending' | 'result' | 'cancelled';
 
 /** Full-screen "Are you OK?" countdown. Cancel is the biggest thing on screen. At zero it sends the alert. */
-export function Countdown({ alert, contacts, settings, test, onDone }: {
-  alert: Alert; contacts: Contact[]; settings: GuardSettings; test: boolean; onDone: (how: 'ok' | 'sent') => void;
+export function Countdown({ alert, contacts, settings, test, onDone, onUnsent }: {
+  alert: Alert; contacts: Contact[]; settings: GuardSettings; test: boolean; onDone: (how: 'ok' | 'sent') => void; onUnsent?: () => void;
 }) {
   const { t, label } = useLang();
   const [left, setLeft] = useState<number>(settings.countdown);
@@ -40,6 +40,7 @@ export function Countdown({ alert, contacts, settings, test, onDone }: {
     const full = buildAlertMessage({ name: settings.name, reason: alert.reason, situation: alert.situation, fix });
     const compact = buildCompactMessage({ name: settings.name, situation: alert.situation, fix });
     const out = await sendAlert(contacts, full, compact, settings.autoSend);
+    if (out !== 'sent') onUnsent?.(); // app may be in the background: make sure the person is told
     setResult(out === 'sent' ? t('alertSent') : out === 'composer' ? t('alertComposer') : out === 'nocontacts' ? t('alertNone') : t('alertFailed'));
     setPhase('result');
   };

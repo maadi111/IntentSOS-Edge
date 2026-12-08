@@ -61,7 +61,7 @@ function Shell() {
           : <Result text={query} contacts={contacts} onBack={() => setQuery(null)} />)}
         {tab === 'guard' && (
           <Guard settings={gs} onSettings={updateGuard} status={status} contacts={contacts}
-            onStart={() => void svc.current?.start(gs)} onStop={() => svc.current?.stop()}
+            onStart={() => void svc.current?.start(gs, { serviceTitle: t('bgNotifTitle'), serviceText: t('bgNotifText'), alertTitle: t('bgAlertTitle'), alertText: t('bgAlertText') })} onStop={() => svc.current?.stop()}
             onTest={() => setAlert({ a: { reason: 'impact', situation: 'medical', evidence: ['test'], t: Date.now() }, test: true })} />
         )}
         {tab === 'lines' && <Helplines />}
@@ -78,7 +78,7 @@ function Shell() {
         ))}
       </View>
       {alert ? (
-        <Countdown alert={alert.a} contacts={contacts} settings={gs} test={alert.test}
+        <Countdown alert={alert.a} contacts={contacts} settings={gs} test={alert.test} onUnsent={() => svc.current?.nudge(t('bgSendFailTitle'), t('bgSendFailText'))}
           onDone={(how) => { if (!alert.test) svc.current?.resolved(how); setAlert(null); }} />
       ) : null}
     </SafeAreaView>

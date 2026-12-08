@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { Button } from '../components/Button';
 import { T } from '../components/T';
+import { Background } from '../../modules/guard-service';
 import { Status } from '../guard/service';
 import { useLang } from '../i18n';
 import { Contact, GuardSettings } from '../storage';
@@ -42,7 +43,13 @@ export function Guard({ settings, onSettings, status, contacts, onStart, onStop,
           {status.note ? <T size={13} color={colors.sub} style={{ paddingBottom: 12 }}>{status.note}</T> : null}
         </View>
       ) : null}
-      <T size={13} color={colors.sub} style={{ marginTop: 10 }}>{t('keepOpen')}</T>
+      <T size={13} color={colors.sub} style={{ marginTop: 10 }}>{status.running && status.background ? t('bgOn') : t('keepOpen')}</T>
+      {status.running && status.background && !Background.ignoresBatteryOptimizations() ? (
+        <View style={{ marginTop: 10 }}>
+          <T size={13} color={colors.sub} style={{ marginBottom: 8 }}>{t('bgBattery')}</T>
+          <Button kind="quiet" title={t('bgBatteryBtn')} onPress={() => Background.openBatterySettings()} />
+        </View>
+      ) : null}
 
       <T size={13} weight="600" color={colors.sub} style={styles.h}>{t('yourName').toUpperCase()}</T>
       <TextInput value={settings.name} onChangeText={(v) => set('name', v)} placeholder="Hammad" placeholderTextColor="#A5A5A9" style={[styles.field, { fontFamily }]} />
